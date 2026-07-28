@@ -6,7 +6,7 @@ const eventSchema = new mongoose.Schema(
     date: { type: Date, required: true },
     location: { type: String, required: true },
     img: { type: String, required: false },
-    users: [{ type: mongoose.Schema.Types.ObjectId, ref: 'users' }]
+    participants: [{ type: mongoose.Schema.Types.ObjectId, ref: 'users' }]
   },
   { timestamps: true, collection: 'events' }
 )

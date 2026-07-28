@@ -11,6 +11,7 @@ const isAuth = async (req, res, next) => {
     const parsedToken = token.replace('Bearer ', '')
     const { id } = verifyToken(parsedToken)
     const userData = await User.findById(id).select('-password')
+    console.log('User data:', userData, id)
     req.user = userData
     next()
   } catch (error) {

@@ -2,10 +2,14 @@ const mongoose = require('mongoose');
 
 const { Event } = require('../models/event')
 const { isAuth } = require('../../middlewares/auth');
+const { request } = require('express');
 
 const getEvents = async (req, res) => {
   try {
-    const events = await Event.find().populate('users', '-password')
+   
+    
+   
+     const events = await Event.find()
     res.json(events)
   } catch (error) {
     res.status(500).json({ message: 'Error al obtener eventos', error: error.message })
@@ -15,7 +19,7 @@ const getEvents = async (req, res) => {
 const getEventById = async (req, res) => {
   try {
     const { id } = req.params
-    const event = await Event.findById(id).populate('users', '-password')
+    const event = await Event.findById(id).populate('participants', '-password')
     if (!event) {
       return res.status(404).json({ message: 'Evento no encontrado' })
     }
@@ -27,8 +31,8 @@ const getEventById = async (req, res) => {
 
 const createEvent = async (req, res) => {
   try {
-    const { title, description, date, location, users } = req.body
-    const newEvent = new Event({ title, description, date, location, users: users || [] })
+    const { title, description, date, location, users, img } = req.body
+    const newEvent = new Event({ title, description, date, location, img, users: users || [] })
     await newEvent.save()
     res.status(201).json(newEvent)
   } catch (error) {
@@ -39,8 +43,8 @@ const createEvent = async (req, res) => {
 const updateEvent = async (req, res) => {
   try {
     const { id } = req.params
-    const { title, description, date, location, users } = req.body
-    const updatedEvent = await Event.findByIdAndUpdate(id, { title, description, date, location, users }, { new: true })
+    const { title, description, date, location, users, img } = req.body
+    const updatedEvent = await Event.findByIdAndUpdate(id, { title, description, date, location, img,users }, { new: true })
     res.json(updatedEvent)
   } catch (error) {
     res.status(500).json({ message: 'Error al actualizar evento', error: error.message })
@@ -56,6 +60,27 @@ const deleteEvent = async (req, res) => {
     res.status(500).json({ message: 'Error al eliminar evento', error: error.message })
   }
 }
+const participateInEvent = async (req, res) => {
+  try {
+    const { id } = req.params
+    const userId = req.user._id
 
+    const event = await Event.findById(id)
+    if (!event) {
+      return res.status(404).json({ message: 'Evento no encontrado' })
+    }
 
-module.exports = { getEvents, createEvent, updateEvent, deleteEvent, getEventById }
+    if (event.participants.includes(userId)) {
+      return res.status(400).json({ message: 'El usuario ya está participando en este evento' })
+    }
+
+    event.participants.push(userId)
+    await event.save()
+
+    res.json(event)
+  } catch (error) {
+    res.status(500).json({ message: 'Error al participar en el evento', error: error.message })
+  }
+}
+
+module.exports = { getEvents, createEvent, updateEvent, deleteEvent, getEventById, participateInEvent }

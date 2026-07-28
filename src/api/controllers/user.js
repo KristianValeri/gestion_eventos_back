@@ -31,10 +31,23 @@ const getUserById = async (req, res) => {
 const registerUser = async (req, res) => {
   try {
     const { username, email, password } = req.body
-    const newUser = new User({ username, email, password })
-    await newUser.save()
+
+    const existingUser = await User.findOne({ email })
+    if (existingUser) {
+      return res
+        .status(409)
+        .json({ message: 'El correo electrónico ya está en uso' })
+    }
+
+    const hashedPassword = await bcrypt.hash(password, 10)
+    const newUser = await User.create({
+      username: username,
+      email,
+      password: hashedPassword
+    })
     res.status(201).json(newUser)
   } catch (error) {
+    console.error(error)
     res
       .status(500)
       .json({ message: 'Error al registrar usuario', error: error.message })
@@ -43,7 +56,7 @@ const registerUser = async (req, res) => {
 
 const loginUser = async (req, res, next) => {
   try {
-    const user = await User.findOne({ userName: req.body.userName })
+    const user = await User.findOne({ email: req.body.email })
     if (!user) return res.status(404).json({ message: 'Usuario no encontrado' })
 
     if (user) {
