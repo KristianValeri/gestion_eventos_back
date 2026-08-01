@@ -81,5 +81,46 @@ const participateInEvent = async (req, res) => {
     res.status(500).json({ message: 'Error al participar en el evento', error: error.message })
   }
 }
+const addParticipant = async (req, res) => {
+  try {
+    const { id } = req.params
+    const userId = req.user._id
 
-module.exports = { getEvents, createEvent, updateEvent, deleteEvent, getEventById, participateInEvent }
+    const event = await Event.findById(id)
+    if (!event) {
+      return res.status(404).json({ message: 'Evento no encontrado' })
+    }
+
+    if (!event.participants.some((p) => p.equals(userId))) {
+      event.participants.push(userId)
+      await event.save()
+    }
+
+    const populated = await Event.findById(id).populate('participants', '-password')
+    res.status(201).json(populated)
+  } catch (error) {
+    res.status(500).json({ message: 'Error al participar en el evento', error: error.message })
+  }
+}
+
+const removeParticipant = async (req, res) => {
+  try {
+    const { id } = req.params
+    const userId = req.user._id
+
+    const event = await Event.findById(id)
+    if (!event) {
+      return res.status(404).json({ message: 'Evento no encontrado' })
+    }
+
+    event.participants = event.participants.filter((p) => !p.equals(userId))
+    await event.save()
+
+    const populated = await Event.findById(id).populate('participants', '-password')
+    res.json(populated)
+  } catch (error) {
+    res.status(500).json({ message: 'Error al cancelar la participación', error: error.message })
+  }
+}
+
+module.exports = { getEvents, createEvent, updateEvent, deleteEvent, getEventById, participateInEvent, addParticipant, removeParticipant }
