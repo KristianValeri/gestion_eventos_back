@@ -69,7 +69,6 @@ const participateInEvent = async (req, res) => {
     if (!event) {
       return res.status(404).json({ message: 'Evento no encontrado' })
     }
-
     if (event.participants.includes(userId)) {
       return res.status(400).json({ message: 'El usuario ya está participando en este evento' })
     }
