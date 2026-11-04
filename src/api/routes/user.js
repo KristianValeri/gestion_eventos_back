@@ -12,11 +12,11 @@ const {
 const { isAuth } = require('../../middlewares/auth')
 
 userRouter.get('/', getUsers)
-userRouter.get('/:id', getUserById)
+userRouter.get('/:id', isAuth, isOwner, getUserById)
 userRouter.post('/', registerUser)
 userRouter.post('/register', registerUser)
 userRouter.post('/login', loginUser)
-userRouter.put('/:id',  putUser)
-userRouter.delete('/:id', isAuth, deleteUser)
+userRouter.put('/:id', isAuth, isOwner, putUser)
+userRouter.delete('/:id', isAuth, isOwner, deleteUser)
 
 module.exports = { userRouter }

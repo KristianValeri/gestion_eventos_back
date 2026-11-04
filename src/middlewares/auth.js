@@ -20,5 +20,17 @@ const isAuth = async (req, res, next) => {
       .json({ message: 'Token inválido', error: error.message })
   }
 }
+const isOwner = (req, res, next) => {
+  if (req.user.role === 'admin') {
+    return next()
+  }
+  if (req.params.id !== req.user._id.toString()) {
+    return res.status(403).json({
+      message: 'No tienes permiso para acceder a este recurso'
+    })
+  }
 
-module.exports = { isAuth }
+  next()
+}
+
+module.exports = { isAuth, isOwner }
