@@ -9,7 +9,7 @@ const {
   deleteUser,
   putUser
 } = require('../controllers/user')
-const { isAuth } = require('../../middlewares/auth')
+const { isAuth, isOwner } = require('../../middlewares/auth')
 
 userRouter.get('/', getUsers)
 userRouter.get('/:id', isAuth, isOwner, getUserById)
