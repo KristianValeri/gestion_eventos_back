@@ -1,36 +1,26 @@
 const { User } = require('../api/models/user')
 const { verifyToken } = require('../config/jwt')
+const { HttpError } = require('../utils/httpError')
 
+// Verifica presencia y validez del token y deja el usuario en req.user
 const isAuth = async (req, res, next) => {
+  const header = req.headers.authorization
+  if (!header?.startsWith('Bearer ')) {
+    throw new HttpError(401, 'Token no proporcionado')
+  }
+
+  let payload
   try {
-    const token = req.headers.authorization
-    console.log('Headers:', req.headers)
-    if (!token)
-      return res.status(401).json({ message: 'Token no proporcionado' })
-
-    const parsedToken = token.replace('Bearer ', '')
-    const { id } = verifyToken(parsedToken)
-    const userData = await User.findById(id).select('-password')
-    console.log('User data:', userData, id)
-    req.user = userData
-    next()
-  } catch (error) {
-    return res
-      .status(401)
-      .json({ message: 'Token inválido', error: error.message })
-  }
-}
-const isOwner = (req, res, next) => {
-  if (req.user.role === 'admin') {
-    return next()
-  }
-  if (req.params.id !== req.user._id.toString()) {
-    return res.status(403).json({
-      message: 'No tienes permiso para acceder a este recurso'
-    })
+    payload = verifyToken(header.slice('Bearer '.length))
+  } catch {
+    throw new HttpError(401, 'Token inválido o caducado')
   }
 
+  const user = await User.findById(payload.id)
+  if (!user) throw new HttpError(401, 'El usuario del token ya no existe')
+
+  req.user = user
   next()
 }
 
-module.exports = { isAuth, isOwner }
+module.exports = { isAuth }

@@ -1,22 +1,17 @@
 const express = require('express')
-const userRouter = express.Router()
-const { User } = require('../models/user')
-const {
-  registerUser,
-  loginUser,
-  getUserById,
-  getUsers,
-  deleteUser,
-  putUser
-} = require('../controllers/user')
-const { isAuth, isOwner } = require('../../middlewares/auth')
+const { getUsers, getMe, getUserById, registerUser, loginUser, putUser, deleteUser } = require('../controllers/user')
+const { isAuth } = require('../../middlewares/auth')
+const { isAdmin } = require('../../middlewares/isAdmin')
+const { isSelfOrAdmin } = require('../../middlewares/isSelfOrAdmin')
 
-userRouter.get('/', getUsers)
-userRouter.get('/:id', isAuth, isOwner, getUserById)
-userRouter.post('/', registerUser)
+const userRouter = express.Router()
+
 userRouter.post('/register', registerUser)
 userRouter.post('/login', loginUser)
-userRouter.put('/:id', isAuth, isOwner, putUser)
-userRouter.delete('/:id', isAuth, isOwner, deleteUser)
+userRouter.get('/me', isAuth, getMe)
+userRouter.get('/', isAuth, isAdmin, getUsers)
+userRouter.get('/:id', isAuth, getUserById)
+userRouter.put('/:id', isAuth, isSelfOrAdmin, putUser)
+userRouter.delete('/:id', isAuth, isSelfOrAdmin, deleteUser)
 
 module.exports = { userRouter }

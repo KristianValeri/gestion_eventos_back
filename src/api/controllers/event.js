@@ -1,126 +1,123 @@
-const mongoose = require('mongoose');
-
+const fs = require('fs/promises')
+const path = require('path')
 const { Event } = require('../models/event')
-const { isAuth } = require('../../middlewares/auth');
-const { request } = require('express');
+const { User } = require('../models/user')
+const { HttpError } = require('../../utils/httpError')
+const { UPLOADS_DIR } = require('../../middlewares/upload')
+
+// Criterios de orden permitidos en GET /events?sort=...
+const SORTS = {
+  date: { date: 1 },
+  '-date': { date: -1 },
+  title: { title: 1 },
+  '-title': { title: -1 },
+  recent: { createdAt: -1 }
+}
+
+// Solo el nombre: la lista de asistentes es pública y no debe exponer emails
+const PARTICIPANTS_FIELDS = 'username'
+
+const imgPath = (file) => (file ? `/uploads/${file.filename}` : undefined)
+
+const removeImage = async (img) => {
+  if (!img?.startsWith('/uploads/')) return
+  await fs.unlink(path.join(UPLOADS_DIR, path.basename(img))).catch(() => {})
+}
+
+const findEventOr404 = async (id) => {
+  const event = await Event.findById(id)
+  if (!event) throw new HttpError(404, 'Evento no encontrado')
+  return event
+}
+
+const assertOwnerOrAdmin = (event, user) => {
+  const isOwner = event.createdBy?.equals(user._id)
+  if (!isOwner && user.role !== 'admin') {
+    throw new HttpError(403, 'Solo el creador del evento o un admin puede modificarlo')
+  }
+}
 
 const getEvents = async (req, res) => {
-  try {
-   
-    
-   
-     const events = await Event.find()
-    res.json(events)
-  } catch (error) {
-    res.status(500).json({ message: 'Error al obtener eventos', error: error.message })
-  }
+  const sort = SORTS[req.query.sort] || SORTS.date
+  const events = await Event.find().sort(sort)
+  res.json(events)
 }
 
 const getEventById = async (req, res) => {
-  try {
-    const { id } = req.params
-    const event = await Event.findById(id).populate('participants', '-password')
-    if (!event) {
-      return res.status(404).json({ message: 'Evento no encontrado' })
-    }
-    res.json(event)
-  } catch (error) {
-    res.status(500).json({ message: 'Error al obtener evento', error: error.message })
-  }
+  const event = await Event.findById(req.params.id)
+    .populate({ path: 'participants', select: PARTICIPANTS_FIELDS, options: { sort: { username: 1 } } })
+    .populate('createdBy', 'username')
+  if (!event) throw new HttpError(404, 'Evento no encontrado')
+  res.json(event)
 }
 
 const createEvent = async (req, res) => {
+  const { title, description, date, location } = req.body
   try {
-    const { title, description, date, location, users, img } = req.body
-    const newEvent = new Event({ title, description, date, location, img, users: users || [] })
-    await newEvent.save()
-    res.status(201).json(newEvent)
+    const event = await Event.create({
+      title,
+      description,
+      date,
+      location,
+      img: imgPath(req.file),
+      createdBy: req.user._id
+    })
+    res.status(201).json(event)
   } catch (error) {
-    res.status(500).json({ message: 'Error al crear evento', error: error.message })
+    await removeImage(imgPath(req.file)) // no dejamos ficheros huérfanos si falla la validación
+    throw error
   }
 }
 
 const updateEvent = async (req, res) => {
-  try {
-    const { id } = req.params
-    const { title, description, date, location, users, img } = req.body
-    const updatedEvent = await Event.findByIdAndUpdate(id, { title, description, date, location, img,users }, { new: true })
-    res.json(updatedEvent)
-  } catch (error) {
-    res.status(500).json({ message: 'Error al actualizar evento', error: error.message })
-  }
+  const event = await findEventOr404(req.params.id)
+  assertOwnerOrAdmin(event, req.user)
+
+  const { title, description, date, location } = req.body
+  const oldImg = event.img
+  Object.assign(
+    event,
+    Object.fromEntries(
+      Object.entries({ title, description, date, location, img: imgPath(req.file) }).filter(
+        ([, v]) => v !== undefined
+      )
+    )
+  )
+  await event.save()
+  if (req.file) await removeImage(oldImg)
+  res.json(event)
 }
 
 const deleteEvent = async (req, res) => {
-  try {
-    const { id } = req.params
-    const deletedEvent = await Event.findByIdAndDelete(id)
-    res.json(deletedEvent)
-  } catch (error) {
-    res.status(500).json({ message: 'Error al eliminar evento', error: error.message })
-  }
-}
-const participateInEvent = async (req, res) => {
-  try {
-    const { id } = req.params
-    const userId = req.user._id
+  const event = await findEventOr404(req.params.id)
+  assertOwnerOrAdmin(event, req.user)
 
-    const event = await Event.findById(id)
-    if (!event) {
-      return res.status(404).json({ message: 'Evento no encontrado' })
-    }
-    if (event.participants.includes(userId)) {
-      return res.status(400).json({ message: 'El usuario ya está participando en este evento' })
-    }
-
-    event.participants.push(userId)
-    await event.save()
-
-    res.json(event)
-  } catch (error) {
-    res.status(500).json({ message: 'Error al participar en el evento', error: error.message })
-  }
-}
-const addParticipant = async (req, res) => {
-  try {
-    const { id } = req.params
-    const userId = req.user._id
-
-    const event = await Event.findById(id)
-    if (!event) {
-      return res.status(404).json({ message: 'Evento no encontrado' })
-    }
-
-    if (!event.participants.some((p) => p.equals(userId))) {
-      event.participants.push(userId)
-      await event.save()
-    }
-
-    const populated = await Event.findById(id).populate('participants', '-password')
-    res.status(201).json(populated)
-  } catch (error) {
-    res.status(500).json({ message: 'Error al participar en el evento', error: error.message })
-  }
+  await event.deleteOne()
+  await User.updateMany({ events: event._id }, { $pull: { events: event._id } })
+  await removeImage(event.img)
+  res.json(event)
 }
 
-const removeParticipant = async (req, res) => {
-  try {
-    const { id } = req.params
-    const userId = req.user._id
+// Inserta el usuario en event.participants y el evento en user.events (y al revés para salir)
+const setAttendance = (attending) => async (req, res) => {
+  const op = attending ? '$addToSet' : '$pull'
+  const event = await Event.findByIdAndUpdate(
+    req.params.id,
+    { [op]: { participants: req.user._id } },
+    { returnDocument: 'after' }
+  ).populate({ path: 'participants', select: PARTICIPANTS_FIELDS, options: { sort: { username: 1 } } })
+  if (!event) throw new HttpError(404, 'Evento no encontrado')
 
-    const event = await Event.findById(id)
-    if (!event) {
-      return res.status(404).json({ message: 'Evento no encontrado' })
-    }
-
-    event.participants = event.participants.filter((p) => !p.equals(userId))
-    await event.save()
-
-    const populated = await Event.findById(id).populate('participants', '-password')
-    res.json(populated)
-  } catch (error) {
-    res.status(500).json({ message: 'Error al cancelar la participación', error: error.message })
-  }
+  await User.findByIdAndUpdate(req.user._id, { [op]: { events: event._id } })
+  res.json(event)
 }
 
-module.exports = { getEvents, createEvent, updateEvent, deleteEvent, getEventById, participateInEvent, addParticipant, removeParticipant }
+module.exports = {
+  getEvents,
+  getEventById,
+  createEvent,
+  updateEvent,
+  deleteEvent,
+  attendEvent: setAttendance(true),
+  leaveEvent: setAttendance(false)
+}

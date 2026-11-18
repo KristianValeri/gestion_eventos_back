@@ -1,121 +1,94 @@
 const bcrypt = require('bcrypt')
-
 const { User } = require('../models/user')
+const { Event } = require('../models/event')
 const { generateToken } = require('../../config/jwt')
-const { isAuth } = require('../../middlewares/auth')
+const { HttpError } = require('../../utils/httpError')
+
+const MIN_PASSWORD = 6
+
+const validatePassword = (password) => {
+  if (typeof password !== 'string' || password.length < MIN_PASSWORD) {
+    throw new HttpError(400, `La contraseña debe tener al menos ${MIN_PASSWORD} caracteres`)
+  }
+}
+
+// Respuesta común de login y registro: el front guarda token + usuario
+const sendSession = (res, status, user) =>
+  res.status(status).json({ token: generateToken(user._id), user })
 
 const getUsers = async (req, res) => {
-  try {
-    const users = await User.find().select('-password').populate('events')
-    res.json(users)
-  } catch (error) {
-    res
-      .status(500)
-      .json({ message: 'Error al obtener usuarios', error: error.message })
-  }
+  const users = await User.find().sort({ username: 1 }).populate('events', 'title date')
+  res.json(users)
 }
+
+const getMe = async (req, res) => {
+  await req.user.populate('events', 'title date location img')
+  res.json(req.user)
+}
+
 const getUserById = async (req, res) => {
-  try {
-    const { id } = req.params
-    const user = await User.findById(id).select('-password').populate('events')
-    if (!user) {
-      return res.status(404).json({ message: 'Usuario no encontrado' })
-    }
-    res.json(user)
-  } catch (error) {
-    res
-      .status(500)
-      .json({ message: 'Error al obtener usuario', error: error.message })
-  }
+  const user = await User.findById(req.params.id).populate('events', 'title date location img')
+  if (!user) throw new HttpError(404, 'Usuario no encontrado')
+  res.json(user)
 }
+
 const registerUser = async (req, res) => {
-  try {
-    const { username, email, password } = req.body
+  const { username, email, password } = req.body
+  validatePassword(password)
 
-    const existingUser = await User.findOne({ email })
-    if (existingUser) {
-      return res
-        .status(409)
-        .json({ message: 'El correo electrónico ya está en uso' })
-    }
-
-    const hashedPassword = await bcrypt.hash(password, 10)
-    const newUser = await User.create({
-      username: username,
-      email,
-      password: hashedPassword
-    })
-    res.status(201).json(newUser)
-  } catch (error) {
-    console.error(error)
-    res
-      .status(500)
-      .json({ message: 'Error al registrar usuario', error: error.message })
+  if (await User.exists({ email: email?.toLowerCase().trim() })) {
+    throw new HttpError(409, 'El correo electrónico ya está en uso')
   }
+
+  const user = await User.create({ username, email, password: await bcrypt.hash(password, 10) })
+  // Login automático: el registro devuelve ya el token
+  sendSession(res, 201, user)
 }
 
-const loginUser = async (req, res, next) => {
-  try {
-    const user = await User.findOne({ email: req.body.email })
-    if (!user) return res.status(404).json({ message: 'Usuario no encontrado' })
+const loginUser = async (req, res) => {
+  const { email, password } = req.body
+  if (!email || !password) throw new HttpError(400, 'Email y contraseña son obligatorios')
 
-    if (user) {
-      if (bcrypt.compareSync(req.body.password, user.password)) {
-        const token = generateToken(user._id)
-        return res
-          .status(200)
-          .json({ message: 'Inicio de sesión exitoso', token })
-      } else {
-        return res
-          .status(400)
-          .json({ message: 'Contraseña o usuario incorrectos' })
-      }
-    }
-  } catch (error) {
-    return res
-      .status(500)
-      .json({ message: 'Error al iniciar sesión', error: error.message })
+  const user = await User.findOne({ email: email.toLowerCase().trim() })
+  // Mismo mensaje si no existe el usuario o falla la contraseña: no revelamos qué emails están registrados
+  if (!user || !(await bcrypt.compare(password, user.password))) {
+    throw new HttpError(401, 'Email o contraseña incorrectos')
   }
+  sendSession(res, 200, user)
+}
+
+const putUser = async (req, res) => {
+  const { username, email, password, role } = req.body
+  const isAdmin = req.user.role === 'admin'
+
+  if (role !== undefined && !isAdmin) {
+    throw new HttpError(403, 'Solo un administrador puede cambiar el rol')
+  }
+
+  const updateData = {}
+  if (username !== undefined) updateData.username = username
+  if (email !== undefined) updateData.email = email
+  if (role !== undefined) updateData.role = role
+  if (password !== undefined) {
+    validatePassword(password)
+    updateData.password = await bcrypt.hash(password, 10)
+  }
+  // "events" no se edita aquí: solo cambia al apuntarse/desapuntarse de un evento
+
+  const user = await User.findByIdAndUpdate(req.params.id, updateData, {
+    returnDocument: 'after',
+    runValidators: true
+  })
+  if (!user) throw new HttpError(404, 'Usuario no encontrado')
+  res.json(user)
 }
 
 const deleteUser = async (req, res) => {
-  try {
-    const { id } = req.params
-    const deletedUser = await User.findByIdAndDelete(id)
-    res.json(deletedUser)
-  } catch (error) {
-    res
-      .status(500)
-      .json({ message: 'Error al eliminar usuario', error: error.message })
-  }
+  const user = await User.findByIdAndDelete(req.params.id)
+  if (!user) throw new HttpError(404, 'Usuario no encontrado')
+  // Que no quede como asistente fantasma en ningún evento
+  await Event.updateMany({ participants: user._id }, { $pull: { participants: user._id } })
+  res.json(user)
 }
-const putUser = async (req, res) => {
-  try {
-    const { id } = req.params
-    const { username, email, password, events } = req.body
-    const updateData = {}
 
-    if (username !== undefined) updateData.username = username
-    if (email !== undefined) updateData.email = email
-    if (password !== undefined)
-      updateData.password = bcrypt.hashSync(password, 10)
-    if (events !== undefined) updateData.events = events
-
-    const updatedUser = await User.findByIdAndUpdate(id, updateData, {
-      new: true
-    }).populate('events')
-    res.json(updatedUser)
-  } catch (error) {
-    res
-      .status(500)
-      .json({ message: 'Error al actualizar usuario', error: error.message })
-  }
-}
-module.exports = {
-  getUsers,
-  getUserById,
-  loginUser,
-  registerUser,
-  deleteUser,
-  putUser
-}
+module.exports = { getUsers, getMe, getUserById, registerUser, loginUser, putUser, deleteUser }
